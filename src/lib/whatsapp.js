@@ -529,10 +529,10 @@ export async function sendText(jid, text, options = {}) {
  * @param {string} [caption] - Optional caption
  * @param {Object} [options] - Additional options
  */
-export async function sendImage(jid, imagePath, caption, options = {}) {
+export async function sendImage(jid, imagePath, caption, options = {}, upload = { url: imagePath }) {
   if (!sock) throw new Error('Not connected');
   return sock.sendMessage(jid, {
-    image: { url: imagePath },
+    image: upload,
     caption: caption || undefined
   }, options);
 }
@@ -544,10 +544,10 @@ export async function sendImage(jid, imagePath, caption, options = {}) {
  * @param {string} [filename] - Display filename
  * @param {Object} [options] - Additional options
  */
-export async function sendDocument(jid, filePath, filename, options = {}) {
+export async function sendDocument(jid, filePath, filename, options = {}, upload = { url: filePath }) {
   if (!sock) throw new Error('Not connected');
   return sock.sendMessage(jid, {
-    document: { url: filePath },
+    document: upload,
     mimetype: documentMimeType(filePath, filename),
     fileName: filename || path.basename(filePath)
   }, options);

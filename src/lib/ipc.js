@@ -19,12 +19,15 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { DATA_DIR } from './config.js';
+import { chunkMessage, closeDeliveryAttachments, openDeliveryAttachments, stagedMediaPath } from './outbound.js';
 
 export const SOCKET_PATH = path.join(DATA_DIR, 'send.sock');
 export const TOKEN_FILE = path.join(DATA_DIR, '.internal-token');
 
 /** Default budget for a send round-trip; a WhatsApp send can take a few seconds. */
 export const DEFAULT_TIMEOUT_MS = 20000;
+export const ATTACHMENT_TIMEOUT_MS = 10 * DEFAULT_TIMEOUT_MS;
+const MAX_IMAGE_CAPTION_LENGTH = 1024;
 
 /**
  * Thrown when the resident service is not reachable (socket missing, stale, or
@@ -73,6 +76,7 @@ export function startSendServer({ onRequest, log = () => {} }) {
     conn.setEncoding('utf8');
     let buffer = '';
     let handled = false;
+    let received = false;
 
     const reply = (body) => {
       if (handled) return;
@@ -85,6 +89,7 @@ export function startSendServer({ onRequest, log = () => {} }) {
     };
 
     conn.on('data', async (chunk) => {
+      if (received || handled) return;
       buffer += chunk;
       const newlineIdx = buffer.indexOf('\n');
       if (newlineIdx < 0) {
@@ -92,6 +97,7 @@ export function startSendServer({ onRequest, log = () => {} }) {
         if (buffer.length > 1_000_000) reply({ ok: false, error: 'request too large' });
         return;
       }
+      received = true;
 
       let payload;
       try {
@@ -171,8 +177,39 @@ export function createSendHandler({ sendText, sendImage, sendDocument, markOwnMe
     return { messageId };
   };
 
+  async function sendAttachments(packet) {
+    const files = await openDeliveryAttachments(packet);
+    try {
+      const chatId = packet.endpoint_id?.split('|', 1)[0];
+      if (!chatId) throw new Error('chatId is required');
+      const caption = files[0].kind === 'image' && packet.content.length <= MAX_IMAGE_CAPTION_LENGTH
+        ? packet.content : '';
+      if (packet.content && !caption) {
+        for (const chunk of chunkMessage(packet.content)) {
+          await sendText(chatId, chunk, ownMessageOptions());
+        }
+      }
+      for (const [index, file] of files.entries()) {
+        const stream = file.handle.createReadStream({ autoClose: false });
+        try {
+          if (file.kind === 'image') {
+            await sendImage(chatId, file.path, index === 0 ? caption : undefined, ownMessageOptions(), { stream });
+          } else {
+            await sendDocument(chatId, file.path, file.name, ownMessageOptions(), { stream });
+          }
+        } finally {
+          stream.destroy();
+        }
+      }
+      return { kind: 'attachments' };
+    } finally {
+      await closeDeliveryAttachments(files);
+    }
+  }
+
   return async function handleSendRequest(payload) {
     const { kind, chatId } = payload || {};
+    if (kind === 'attachments') return sendAttachments(payload.packet);
     if (!chatId) throw new Error('chatId is required');
     switch (kind) {
       case 'text': {
@@ -184,11 +221,11 @@ export function createSendHandler({ sendText, sendImage, sendDocument, markOwnMe
       }
       case 'image':
         if (!payload.path) throw new Error('path is required');
-        await sendImage(chatId, payload.path, undefined, ownMessageOptions());
+        await sendImage(chatId, stagedMediaPath(payload.path) ?? payload.path, undefined, ownMessageOptions());
         return { kind: 'image' };
       case 'file':
         if (!payload.path) throw new Error('path is required');
-        await sendDocument(chatId, payload.path, undefined, ownMessageOptions());
+        await sendDocument(chatId, stagedMediaPath(payload.path) ?? payload.path, undefined, ownMessageOptions());
         return { kind: 'file' };
       default:
         throw new Error(`unsupported kind: ${kind}`);

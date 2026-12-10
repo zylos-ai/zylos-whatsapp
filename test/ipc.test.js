@@ -1,8 +1,7 @@
 /**
  * Tests for the local send IPC.
  *
- * Isolation note: src/lib/config.js derives DATA_DIR from process.env.HOME at
- * import time, so HOME is pointed at a temp directory *before* importing the
+ * Isolation note: point ZYLOS_DIR at a temporary directory before importing the
  * module under test. That keeps the suite from touching (or unlinking the socket
  * of) a live service's data directory.
  */
@@ -15,6 +14,7 @@ import path from 'path';
 
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'zylos-whatsapp-ipc-'));
 process.env.HOME = tmpHome;
+process.env.ZYLOS_DIR = path.join(tmpHome, 'zylos');
 const dataDir = path.join(tmpHome, 'zylos/components/whatsapp');
 fs.mkdirSync(dataDir, { recursive: true });
 

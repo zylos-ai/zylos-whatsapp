@@ -13,26 +13,16 @@
  */
 
 import dotenv from 'dotenv';
+import fs from 'node:fs';
 import path from 'path';
 dotenv.config({ path: path.join(process.env.HOME, 'zylos/.env') });
 
 import { getConfig } from '../src/lib/config.js';
 import { sendText, sendImage, sendDocument } from '../src/lib/whatsapp.js';
-import { avoidSplittingMention } from '../src/lib/mentions.js';
-import { requestSend, IpcUnavailableError } from '../src/lib/ipc.js';
-
-const MAX_LENGTH = 4000;
+import { requestSend, IpcUnavailableError, ATTACHMENT_TIMEOUT_MS } from '../src/lib/ipc.js';
+import { parseDelivery, chunkMessage } from '../src/lib/outbound.js';
 
 // Parse arguments
-const args = process.argv.slice(2);
-if (args.length < 2) {
-  console.error('Usage: send.js <endpoint_id> <message>');
-  process.exit(1);
-}
-
-const rawEndpoint = args[0];
-const message = args.slice(1).join(' ');
-
 // Parse endpoint: chatId|type:group|msg:messageId
 const ENDPOINT_KEYS = new Set(['type', 'root', 'parent', 'msg', 'thread']);
 
@@ -59,33 +49,14 @@ function parseMedia(text) {
   return null;
 }
 
-// Split long messages at natural boundaries
-function chunkMessage(text, maxLen) {
-  if (text.length <= maxLen) return [text];
-  const chunks = [];
-  let remaining = text;
-  while (remaining.length > maxLen) {
-    let splitAt = maxLen;
-    // Try to split at paragraph
-    const paraIdx = remaining.lastIndexOf('\n\n', maxLen);
-    if (paraIdx > maxLen * 0.3) {
-      splitAt = paraIdx + 2;
-    } else {
-      // Try to split at line
-      const lineIdx = remaining.lastIndexOf('\n', maxLen);
-      if (lineIdx > maxLen * 0.3) {
-        splitAt = lineIdx + 1;
-      }
-    }
-    splitAt = avoidSplittingMention(remaining, splitAt);
-    chunks.push(remaining.substring(0, splitAt));
-    remaining = remaining.substring(splitAt);
-  }
-  if (remaining) chunks.push(remaining);
-  return chunks;
-}
-
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length === 1 || (args.length === 0 && process.stdin.isTTY)) {
+    throw new Error('Usage: send.js <endpoint_id> <message> (or a C4 delivery packet on stdin)');
+  }
+  const packet = args.length === 0 ? parseDelivery(fs.readFileSync(0, 'utf8')) : null;
+  const rawEndpoint = packet ? packet.endpoint_id : args[0];
+  const message = packet ? packet.content : args.slice(1).join(' ');
   const config = getConfig();
   if (!config.enabled) {
     console.error('[whatsapp] Component disabled');
@@ -93,9 +64,15 @@ async function main() {
   }
 
   const { chatId } = parseEndpoint(rawEndpoint);
+
+  if (packet && Object.hasOwn(packet, 'attachments')) {
+    await requestSend({ kind: 'attachments', packet }, { timeoutMs: ATTACHMENT_TIMEOUT_MS });
+    console.log(`[whatsapp] Attachments sent to ${chatId} (via resident service)`);
+    return;
+  }
   const media = parseMedia(message);
 
-  const chunks = media ? null : chunkMessage(message, MAX_LENGTH);
+  const chunks = media ? null : chunkMessage(message);
 
   // Preferred path: hand the send to the resident service, which already holds
   // the WhatsApp session. Opening a second Baileys connection here (the old
@@ -115,7 +92,7 @@ async function main() {
     }
     process.exit(0);
   } catch (err) {
-    if (!(err instanceof IpcUnavailableError)) {
+    if (!(err instanceof IpcUnavailableError) || process.env.ZYLOS_DIR === '/zylos') {
       // The service answered, and it failed — retrying inline would create the
       // session conflict this path exists to avoid.
       console.error(`[whatsapp] Send failed: ${err.message}`);
@@ -165,4 +142,7 @@ async function main() {
   }
 }
 
-main();
+main().catch(error => {
+  console.error(`[whatsapp] Send failed: ${error.message}`);
+  process.exitCode = 1;
+});

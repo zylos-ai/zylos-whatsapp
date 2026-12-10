@@ -8,8 +8,8 @@
 import fs from 'fs';
 import path from 'path';
 
-const HOME = process.env.HOME;
-export const DATA_DIR = path.join(HOME, 'zylos/components/whatsapp');
+export const ZYLOS_DIR = process.env.ZYLOS_DIR || path.join(process.env.HOME, 'zylos');
+export const DATA_DIR = path.join(ZYLOS_DIR, 'components', 'whatsapp');
 export const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 
 export const DEFAULT_CONFIG = {

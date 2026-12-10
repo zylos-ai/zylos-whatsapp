@@ -12,6 +12,11 @@ description: >-
   Config at ~/zylos/components/whatsapp/config.json. Service: pm2 zylos-whatsapp.
 type: communication
 
+c4:
+  delivery: stdin
+c4_capabilities:
+  attachments: true
+
 lifecycle:
   npm: true
   service:
@@ -52,10 +57,7 @@ Via C4 bridge:
 node ~/zylos/.claude/skills/comm-bridge/scripts/c4-send.js "whatsapp" "<jid>|type:p2p|msg:<msgId>" "Hello"
 ```
 
-Media:
-```bash
-node ~/zylos/.claude/skills/comm-bridge/scripts/c4-send.js "whatsapp" "<jid>" "[MEDIA:image]/path/to/image.png"
-```
+Send attachments per the comm-bridge rules.
 
 @-mention someone in a group: write the person's full JID right after `@`,
 either `@<id>@lid` or `@<number>@s.whatsapp.net`. It is sent as `@<id>` with
